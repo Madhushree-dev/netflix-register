@@ -27,16 +27,13 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-me")
 # -----------------------------------------------------------------------------
 # Database configuration (Aiven PostgreSQL via environment variables)
 # -----------------------------------------------------------------------------
-# These environment variables should match your Aiven PostgreSQL connection:
-#   DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
-# The sslmode "require" ensures an encrypted connection to Aiven.
 DB_CONFIG = {
     "host": os.getenv("DB_HOST"),
     "port": int(os.getenv("DB_PORT")) if os.getenv("DB_PORT") else None,
     "dbname": os.getenv("DB_NAME"),
     "user": os.getenv("DB_USER"),
     "password": os.getenv("DB_PASSWORD"),
-    "sslmode": "require",
+ 
 }
 
 
@@ -106,6 +103,12 @@ def init_db():
     );
     """
     conn = get_db_connection()
+    if conn is None:
+        # Configuration or connectivity problem; skip table creation but allow
+        # the Flask app to keep running.
+        print("init_db skipped: database connection not available.")
+        return
+
     try:
         with conn:
             with conn.cursor() as cur:
@@ -117,6 +120,27 @@ def init_db():
 # -----------------------------------------------------------------------------
 # Routes
 # -----------------------------------------------------------------------------
+
+
+def create_tables():
+    """
+    Helper function to ensure required database tables exist.
+    This wraps init_db() so it can be safely called at import time without
+    using Flask decorators that were removed in Flask 3.x.
+    """
+    try:
+        init_db()
+    except Exception as exc:
+        # Avoid crashing the app on startup if the database is temporarily
+        # unavailable. Instead, log the error so it can be investigated.
+        print(f"Warning: could not initialize database tables: {exc}")
+
+
+# Run database table creation once at import time so it also executes when
+# the app is started by a WSGI server (e.g., gunicorn) and not via __main__.
+create_tables()
+
+
 @app.route("/")
 def index():
     """
@@ -156,6 +180,13 @@ def register():
         """
 
         conn = get_db_connection()
+        if conn is None:
+            flash(
+                "Registration temporarily unavailable: database connection error.",
+                "error",
+            )
+            return render_template("register.html")
+
         try:
             # Insert the new user into the database
             with conn:
@@ -199,6 +230,13 @@ def login():
         select_sql = "SELECT password FROM users WHERE user_name = %s"
 
         conn = get_db_connection()
+        if conn is None:
+            flash(
+                "Login temporarily unavailable: database connection error.",
+                "error",
+            )
+            return render_template("login.html")
+
         try:
             with conn:
                 with conn.cursor() as cur:

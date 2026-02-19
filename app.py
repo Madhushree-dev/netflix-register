@@ -1,0 +1,185 @@
+from flask import Flask, render_template, request, redirect, url_for, flash
+import psycopg2
+import bcrypt
+import os
+
+
+# -----------------------------------------------------------------------------
+# Flask application setup
+# -----------------------------------------------------------------------------
+app = Flask(__name__)
+
+# Secret key is used for securely signing the session and flash messages.
+# In production, override this with a strong random value via environment.
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret-key-change-me")
+
+
+# -----------------------------------------------------------------------------
+# Database configuration (Aiven PostgreSQL via environment variables)
+# -----------------------------------------------------------------------------
+# These environment variables should match your Aiven PostgreSQL connection:
+#   DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
+# The sslmode "require" ensures an encrypted connection to Aiven.
+DB_CONFIG = {
+    "host": os.environ.get("DB_HOST"),
+    "port": int(os.environ.get("DB_PORT", "5432")),
+    "dbname": os.environ.get("DB_NAME"),
+    "user": os.environ.get("DB_USER"),
+    "password": os.environ.get("DB_PASSWORD"),
+    "sslmode": "require",
+}
+
+
+def get_db_connection():
+    """
+    Create and return a new PostgreSQL database connection using DB_CONFIG.
+    """
+    return psycopg2.connect(**DB_CONFIG)
+
+
+def init_db():
+    """
+    Initialize the database by creating the 'users' table if it does not exist.
+    The table stores user_id, user_name, hashed password, email, and phone.
+    """
+    create_table_sql = """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id   VARCHAR(255) PRIMARY KEY,
+        user_name VARCHAR(255) UNIQUE NOT NULL,
+        password  VARCHAR(255) NOT NULL,
+        email     VARCHAR(255),
+        phone     VARCHAR(50)
+    );
+    """
+    conn = get_db_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(create_table_sql)
+    finally:
+        conn.close()
+
+
+# -----------------------------------------------------------------------------
+# Routes
+# -----------------------------------------------------------------------------
+@app.route("/")
+def index():
+    """
+    Default route: redirect users to the login page.
+    """
+    return redirect(url_for("login"))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    """
+    Registration route.
+    - GET: render the registration form.
+    - POST: validate input, hash password with bcrypt, and store user in DB.
+    """
+    if request.method == "POST":
+        # Collect form data
+        user_id = request.form.get("user_id", "").strip()
+        user_name = request.form.get("user_name", "").strip()
+        password = request.form.get("password", "")
+        email = request.form.get("email", "").strip()
+        phone = request.form.get("phone", "").strip()
+
+        # Basic required field validation
+        if not user_id or not user_name or not password:
+            flash("user_id, user_name and password are required.", "error")
+            return render_template("register.html")
+
+        # Hash the password using bcrypt before storing it
+        hashed_pw = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode(
+            "utf-8"
+        )
+
+        insert_sql = """
+        INSERT INTO users (user_id, user_name, password, email, phone)
+        VALUES (%s, %s, %s, %s, %s)
+        """
+
+        conn = get_db_connection()
+        try:
+            # Insert the new user into the database
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        insert_sql,
+                        (user_id, user_name, hashed_pw, email, phone),
+                    )
+            flash("Registration successful. Please log in.", "success")
+            # After successful registration, redirect to the login page
+            return redirect(url_for("login"))
+        except psycopg2.Error as e:
+            # For example, duplicate user_name / primary key violations
+            flash(f"Registration failed: {e.pgerror or str(e)}", "error")
+            return render_template("register.html")
+        finally:
+            conn.close()
+
+    # For GET requests, render the registration form
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    """
+    Login route.
+    - GET: render the login form.
+    - POST: validate credentials against stored bcrypt-hashed password.
+    """
+    if request.method == "POST":
+        # Collect form data
+        user_name = request.form.get("user_name", "").strip()
+        password = request.form.get("password", "")
+
+        # Basic required field validation
+        if not user_name or not password:
+            flash("user_name and password are required.", "error")
+            return render_template("login.html")
+
+        # Look up the user by user_name and retrieve the stored hash
+        select_sql = "SELECT password FROM users WHERE user_name = %s"
+
+        conn = get_db_connection()
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(select_sql, (user_name,))
+                    row = cur.fetchone()
+
+            # If no user was found, or the password does not match, show error
+            if not row:
+                flash("Invalid username or password.", "error")
+                return render_template("login.html")
+
+            stored_hash = row[0]
+            if bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8")):
+                # On successful login, redirect to the Netflix landing page
+                return redirect("https://netflix-clone-lac-iota-44.vercel.app/")
+            else:
+                flash("Invalid username or password.", "error")
+                return render_template("login.html")
+        finally:
+            conn.close()
+
+    # For GET requests, render the login form
+    return render_template("login.html")
+
+
+# -----------------------------------------------------------------------------
+# Application entry point for local development and some platforms
+# -----------------------------------------------------------------------------
+if __name__ == "__main__":
+    # Ensure the users table exists before serving requests
+    init_db()
+
+    # Run the Flask development server.
+    # Host is 0.0.0.0 so it is accessible externally if needed.
+    # Port is taken from the PORT environment variable (used by many PaaS
+    # providers) and falls back to 5000 for local development.
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+

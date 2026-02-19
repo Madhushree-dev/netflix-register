@@ -66,8 +66,11 @@ def init_db():
 # -----------------------------------------------------------------------------
 
 
-@app.before_first_request
-def ensure_users_table_exists():
+def create_tables():
+    # your table creation code here
+
+create_tables()
+
     """
     Flask hook that runs before the first request is handled.
     Ensures the 'users' table exists when the app is started by a WSGI

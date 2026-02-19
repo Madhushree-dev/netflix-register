@@ -3,6 +3,9 @@ import psycopg2
 import bcrypt
 import os
 
+@app.route('/')
+def home():
+    return redirect('/register')
 
 # -----------------------------------------------------------------------------
 # Flask application setup
@@ -63,6 +66,18 @@ def init_db():
 # -----------------------------------------------------------------------------
 # Routes
 # -----------------------------------------------------------------------------
+
+
+@app.before_first_request
+def ensure_users_table_exists():
+    """
+    Flask hook that runs before the first request is handled.
+    Ensures the 'users' table exists when the app is started by a WSGI
+    server such as gunicorn (where __main__ is not executed).
+    """
+    init_db()
+
+
 @app.route("/")
 def index():
     """

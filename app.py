@@ -1,17 +1,27 @@
 from flask import Flask, render_template, request, redirect, url_for, flash
 import psycopg2
-import bcrypt
 import os
+import bcrypt
+from dotenv import load_dotenv
 
 
 # -----------------------------------------------------------------------------
-# Flask application setup
+# Environment and Flask application setup
 # -----------------------------------------------------------------------------
+
+# Load variables from a local .env file if present. This is safe in development
+# and on Railway (where real env vars will override .env if both exist).
+load_dotenv(dotenv_path=".env")
+
+
+# Debug print to verify environment variables are loaded
+print("Loaded DB_HOST:", os.getenv("DB_HOST"))
+
 app = Flask(__name__)
 
 # Secret key is used for securely signing the session and flash messages.
 # In production, override this with a strong random value via environment.
-app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret-key-change-me")
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-me")
 
 
 # -----------------------------------------------------------------------------
@@ -21,20 +31,64 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret-key-change-me")
 #   DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
 # The sslmode "require" ensures an encrypted connection to Aiven.
 DB_CONFIG = {
-    "host": os.environ.get("DB_HOST"),
-    "port": int(os.environ.get("DB_PORT", "5432")),
-    "dbname": os.environ.get("DB_NAME"),
-    "user": os.environ.get("DB_USER"),
-    "password": os.environ.get("DB_PASSWORD"),
+    "host": os.getenv("DB_HOST"),
+    "port": int(os.getenv("DB_PORT")) if os.getenv("DB_PORT") else None,
+    "dbname": os.getenv("DB_NAME"),
+    "user": os.getenv("DB_USER"),
+    "password": os.getenv("DB_PASSWORD"),
     "sslmode": "require",
 }
 
 
 def get_db_connection():
     """
-    Create and return a new PostgreSQL database connection using DB_CONFIG.
+    Create and return a new PostgreSQL database connection using environment
+    variables. This uses the Aiven / Railway‑friendly settings:
+      - DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
+
+    If any of these variables are missing, a clear message is printed and
+    None is returned so the Flask app can continue running.
     """
-    return psycopg2.connect(**DB_CONFIG)
+    host = DB_CONFIG["host"]
+    port = DB_CONFIG["port"]
+    name = DB_CONFIG["dbname"]
+    user = DB_CONFIG["user"]
+    password = DB_CONFIG["password"]
+
+    missing = [
+        var_name
+        for var_name, value in [
+            ("DB_HOST", host),
+            ("DB_PORT", port),
+            ("DB_NAME", name),
+            ("DB_USER", user),
+            ("DB_PASSWORD", password),
+        ]
+        if not value
+    ]
+
+    if missing:
+        print(
+            "Database configuration error: missing environment variables: "
+            + ", ".join(missing)
+        )
+        # Do not attempt to connect; return None so callers can handle it.
+        return None
+
+    try:
+        return psycopg2.connect(
+            host=host,
+            port=port,
+            database=name,
+            user=user,
+            password=password,
+            sslmode="require",
+        )
+    except psycopg2.OperationalError as exc:
+        # Avoid crashing the app if the DB is unreachable; log the error
+        # and return None so route handlers can show a friendly message.
+        print(f"Database connection failed: {exc}")
+        return None
 
 
 def init_db():
@@ -182,4 +236,3 @@ if __name__ == "__main__":
     # Port is taken from the PORT environment variable (used by many PaaS
     # providers) and falls back to 5000 for local development.
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-

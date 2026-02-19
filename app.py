@@ -3,9 +3,7 @@ import psycopg2
 import bcrypt
 import os
 
-@app.route('/')
-def home():
-    return redirect('/register')
+
 
 # -----------------------------------------------------------------------------
 # Flask application setup

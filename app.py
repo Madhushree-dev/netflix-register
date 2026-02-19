@@ -1,7 +1,7 @@
 from flask import Flask, render_template, request, redirect, url_for, flash
 import psycopg2
-import bcrypt
 import os
+import bcrypt
 from dotenv import load_dotenv
 
 
@@ -33,6 +33,7 @@ DB_CONFIG = {
     "dbname": os.getenv("DB_NAME"),
     "user": os.getenv("DB_USER"),
     "password": os.getenv("DB_PASSWORD"),
+ 
 }
 
 
@@ -273,4 +274,3 @@ if __name__ == "__main__":
     # Port is taken from the PORT environment variable (used by many PaaS
     # providers) and falls back to 5000 for local development.
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-
